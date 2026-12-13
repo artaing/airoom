@@ -17,8 +17,8 @@
   var UI_TICK_MS = 1000;          // 남은 시간 표시 갱신
   var MAX_CHARS = 4000;           // 서버와 동일한 메시지 상한
   var FEED_LIMIT = 200;           // 탭에 보관하는 최근 대화 수
-  var API_TIMEOUT_MS = 15000;
-  var HEALTH_TIMEOUT_MS = 12000;
+  var API_TIMEOUT_MS = 30000;     // Render 무료 플랜의 첫 응답(콜드 스타트)을 기다린다
+  var HEALTH_TIMEOUT_MS = 30000;
 
   var STORAGE_KEYS = {
     session: 'airoom.session.v1',   // sessionStorage

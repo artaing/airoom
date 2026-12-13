@@ -830,9 +830,8 @@ a { color: var(--accent-ink); }
   .target-btn .t-badge { display: none; }
   .target-btn .t-sub { font-size: 10px; }
   .input-row { gap: 7px; }
-  .send-btn { min-width: 62px; padding: 0 13px; }
-  .send-btn span { display: none; }
-  .send-btn svg { width: 18px; height: 18px; }
+  .send-btn { min-width: 74px; padding: 0 12px; font-size: 13px; }
+  .send-btn svg { width: 15px; height: 15px; }
   .composer-meta { font-size: 10.5px; }
   .target-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .target-hint::before { display: none; }
@@ -845,6 +844,13 @@ a { color: var(--accent-ink); }
   .target-options { grid-template-columns: 1fr; }
   .target-btn .t-badge { display: inline-block; }
   .login-card { padding: 24px 20px 20px; }
+}
+
+@media (max-width: 380px) {
+  .relay-chip #relay-chip-text { display: none; }
+  .relay-chip { padding: 6px; }
+  .account .avatar { width: 30px; height: 30px; }
+  .brand-text { font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

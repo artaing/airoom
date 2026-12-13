@@ -71,7 +71,9 @@ POST {RELAY}/api/muse-chat/ack  { id }   ← 표시한 즉시
 3. 잠시 뒤 `https://<계정>.github.io/airoom/` 가 열립니다. (예: `https://artaing.github.io/airoom/`)
 4. `.nojekyll` 파일이 있으므로 별도 빌드 설정은 필요 없습니다.
 
-> Pages를 켜는 것은 저장소 공개 범위와 사이트 공개 여부를 바꾸는 일이라, 필요한 경우 직접 또는 승인 후 진행하세요.
+> **저장소 공개 범위**: GitHub Pages는 비공개 저장소에서도 유료 플랜(Pro 이상)이면 쓸 수 있고,
+> 이때도 사이트 자체는 공개됩니다. 무료 플랜이라면 저장소를 Public으로 바꿔야 합니다.
+> 공개 범위 변경과 Pages 활성화는 저장소 소유자가 결정할 일이므로, 필요하면 먼저 확인하세요.
 
 ---
 
@@ -154,7 +156,8 @@ Render 무료 플랜은 유휴 시 잠들기 때문에 첫 `/health` 응답이 �
 ## 9. 검증
 
 ```bash
-python3 tests/verify.py
+python3 tests/verify.py        # 정적 검사 + JS 문법/순수 함수
+python3 tests/runtime_test.py  # 실제 app.js 실행 (DOM/릴레이 스텁)
 ```
 
 검사 항목:
@@ -171,6 +174,16 @@ python3 tests/verify.py
 
 > JavaScript 실행 검증에는 `quickjs` 파이썬 패키지가 필요합니다: `pip install quickjs`
 > 패키지가 없으면 문법·실행 검증만 건너뛰고 정적 검사는 그대로 수행합니다.
+
+`runtime_test.py`는 실제 `app.js`를 최소 DOM·`sessionStorage`·`localStorage`·`fetch` 스텁 위에서 실행해
+다음을 확인합니다(38개 검사).
+
+- 세션 복원 → 대시보드 표시, 저장된 대화 복원
+- 25초 폴링·1초 UI 틱 등록, 로그인 직후 답변 확인
+- 답변 표시 즉시 `ack`, `Authorization: Bearer <세션 토큰>`
+- 메타 뮤즈 전송 본문 `{message, source: "dashboard"}`
+- 피클AI 선택 시 릴레이 전송 없이 이 탭에만 기록
+- 4,000자 초과 차단, 설정 저장(주소 정규화·API 키 거부), 로그아웃 시 세션·기록 삭제와 폴링 중지
 
 ---
 
