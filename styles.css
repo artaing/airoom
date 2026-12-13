@@ -17,8 +17,8 @@
   --line: #e5e8ef;
   --line-strong: #d5dae6;
 
-  --pickle: #2f8a5b;
-  --pickle-ink: #1c5f3d;
+  --pickle: #2b7a50;
+  --pickle-ink: #1a5537;
   --pickle-soft: #e7f5ed;
   --pickle-line: #bfe3cf;
 
@@ -648,7 +648,7 @@ a { color: var(--accent-ink); }
   content: ""; width: 6px; height: 6px; border-radius: 50%;
   background: var(--accent); flex: 0 0 auto;
 }
-.char-count { font-variant-numeric: tabular-nums; color: var(--faint); flex: 0 0 auto; }
+.char-count { font-variant-numeric: tabular-nums; color: var(--muted); flex: 0 0 auto; }
 .char-count.is-warn { color: var(--warn); font-weight: 700; }
 .char-count.is-over { color: var(--danger); font-weight: 750; }
 
