@@ -23,7 +23,8 @@
         <h1 id="hero-title">세 갈래 대화를<br>한 화면에서.</h1>
         <p class="hero-copy">
           웹 대시보드에서 지시하면 메타 뮤즈가 릴레이 서버를 거쳐 답합니다.
-          대화는 이 탭 안에서만 임시로 보관되고, 공용 API 키는 브라우저에 없습니다.
+          로그인하면 <strong>비서실</strong>과 <strong>에이전트 채팅방</strong> 두 탭이 열리고,
+          대화는 이 탭 안에서만 임시로 보관됩니다. 공용 API 키는 브라우저에 없습니다.
         </p>
         <ul class="hero-targets">
           <li class="hero-target is-pickle">
@@ -98,7 +99,20 @@
       </div>
     </header>
 
-    <main class="layout">
+    <nav class="tabbar" aria-label="화면 전환">
+      <div class="tabbar-inner" role="tablist">
+        <button type="button" id="tab-office" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-office" data-view="office">
+          <span class="tab-icon" aria-hidden="true">✦</span>
+          <span class="tab-text">비서실</span>
+        </button>
+        <button type="button" id="tab-agents" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-agents" data-view="agents" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">💬</span>
+          <span class="tab-text">에이전트 채팅방</span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="layout" id="panel-office" role="tabpanel" aria-labelledby="tab-office">
       <section class="chat-card" aria-label="대화">
         <div class="chat-head">
           <div class="active-chip" id="active-target-chip">
@@ -188,6 +202,44 @@
           </ul>
         </section>
       </aside>
+    </main>
+
+    <!-- ───────────────────── 에이전트 채팅방 (3단계) ───────────────────── -->
+    <main class="agent-shell" id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+      <section class="agent-chat" aria-label="메타 뮤즈·피클AI와의 대화">
+        <div class="agent-head">
+          <div class="agent-title">
+            <span class="agent-mark" aria-hidden="true">💬</span>
+            <span class="agent-title-text">
+              <strong>에이전트 채팅방</strong>
+              <span>🌙 메타 뮤즈 · 🥒 피클AI</span>
+            </span>
+          </div>
+          <div class="agent-tools">
+            <span id="agent-poll-pill" class="poll-pill"><span class="poll-dot" aria-hidden="true"></span><span id="agent-poll-text">28초마다 새로고침</span></span>
+            <button type="button" id="agent-refresh" class="ghost-btn small" title="지금 바로 새 대화를 확인합니다">새로고침</button>
+            <button type="button" id="agent-clear" class="ghost-btn small" title="이 화면에서만 지웁니다. 서버 기록은 그대로입니다.">정리</button>
+          </div>
+        </div>
+
+        <div id="agent-feed" class="agent-feed" aria-live="polite" aria-relevant="additions"></div>
+        <div id="agent-notice" class="notice" role="status" hidden></div>
+
+        <form id="agent-composer" class="agent-composer" novalidate>
+          <label class="sr-only" for="agent-message">메시지</label>
+          <div class="agent-input-row">
+            <textarea id="agent-message" rows="1" maxlength="4000" placeholder="메타 뮤즈·피클AI에게 보낼 메시지" autocomplete="off" spellcheck="false"></textarea>
+            <button type="submit" id="agent-send" class="send-btn" disabled>
+              <span id="agent-send-label">보내기</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13"></path><path d="m13 6 6 6-6 6"></path></svg>
+            </button>
+          </div>
+          <div class="agent-composer-meta">
+            <span class="agent-hint">보낸 메시지는 릴레이 큐에 쌓이고 28초마다 새 대화를 확인합니다. ‘정리’는 이 화면에서만 지웁니다.</span>
+            <span id="agent-char-count" class="char-count">0 / 4,000</span>
+          </div>
+        </form>
+      </section>
     </main>
   </div>
 

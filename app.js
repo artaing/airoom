@@ -1,12 +1,13 @@
 /* ==========================================================================
- * AI Room · 비서실 대시보드 — 2단계
- * Google 로그인(GIS) → 세션 토큰(sessionStorage) → 지시 대상 선택
- *   · 메타 뮤즈 : 릴레이 큐로 전송 / 25초마다 답변 확인 / 즉시 ack
- *   · 피클AI    : 이 탭에만 남는 메모 (직접 연결은 3단계)
+ * AI Room · 비서실 대시보드 — 2단계 + 3단계
+ * Google 로그인(GIS) → 세션 토큰(sessionStorage)
+ *   · 비서실 탭     : 지시 대상 선택 · 메타 뮤즈 릴레이 전송 · 25초마다 답변 확인
+ *   · 에이전트 채팅방: 읽기 전용 피드(/api/agent-chat/feed) · 28초마다 새로고침
  *
  * 보안 원칙
  *   · 공용 API 키(RELAY_API_KEY)는 어디에도 쓰지 않습니다. 브라우저는 Google 세션 토큰만 씁니다.
  *   · 세션 토큰과 대화 기록은 sessionStorage(현재 탭)에만, 공개 설정만 localStorage에 둡니다.
+ *   · 서버의 대화 기록은 지우지 않습니다. ‘정리’는 이 화면에서만 감춥니다.
  * ========================================================================== */
 (function () {
   'use strict';
@@ -14,15 +15,18 @@
   /* ─────────────────────────── 상수 ─────────────────────────── */
 
   var POLL_INTERVAL_MS = 25000;   // 메타 뮤즈 답변 확인 주기 (25초)
+  var FEED_POLL_INTERVAL_MS = 28000; // 에이전트 채팅방 새로고침 주기 (28초)
   var UI_TICK_MS = 1000;          // 남은 시간 표시 갱신
   var MAX_CHARS = 4000;           // 서버와 동일한 메시지 상한
   var FEED_LIMIT = 200;           // 탭에 보관하는 최근 대화 수
+  var AGENT_LIMIT = 100;          // /api/agent-chat/feed limit (서버 최대 100)
   var API_TIMEOUT_MS = 30000;     // Render 무료 플랜의 첫 응답(콜드 스타트)을 기다린다
   var HEALTH_TIMEOUT_MS = 30000;
 
   var STORAGE_KEYS = {
     session: 'airoom.session.v1',   // sessionStorage
     feed: 'airoom.feed.v1',         // sessionStorage
+    agentClear: 'airoom.agent.clear.v1', // sessionStorage: ‘정리’ 기준 시각 (화면 표시 전용)
     ui: 'airoom.ui.v1',             // sessionStorage
     settings: 'airoom.settings.v1'  // localStorage (공개 설정만)
   };
@@ -118,10 +122,91 @@
     return { message: text, source: 'dashboard' };
   }
 
+  /** 항목의 source로 상대를 고른다. 대시보드가 보낸 지시의 답은 기본이 메타 뮤즈. */
+  function counterpartFor(source) {
+    var value = trimText(source).toLowerCase();
+    if (value.indexOf('pickle') >= 0 || value.indexOf('피클') >= 0) return 'pickle';
+    return 'muse';
+  }
+
+  /** 내 메시지 옆에 붙는 상태: 읽음(acked) / 답변 도착 / 답변 대기. */
+  function agentStatus(item) {
+    var status = item && typeof item.status === 'string' ? item.status : '';
+    var acked = !!(item && item.acked === true);
+    if (status === 'pending') {
+      return { text: '답변 대기', className: 'agent-status is-waiting', waiting: true, read: false };
+    }
+    if (acked) {
+      return { text: '읽음', className: 'agent-status is-read', waiting: false, read: true };
+    }
+    if (status === 'replied') {
+      return { text: '답변 도착', className: 'agent-status is-replied', waiting: false, read: false };
+    }
+    return { text: '전달됨', className: 'agent-status', waiting: false, read: false };
+  }
+
+  function entryTime(value) {
+    var time = Date.parse(value);
+    return isNaN(time) ? 0 : time;
+  }
+
+  /**
+   * 서버 피드(pending·replied·acked 포함)를 한 줄 대화로 편다.
+   * [{key, id, role: 'user'|'muse'|'pickle', text, at, status, acked}] (오래된 것 → 최신)
+   */
+  function buildAgentTimeline(items) {
+    var entries = [];
+    if (!Array.isArray(items)) return entries;
+    items.forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      var id = typeof item.id === 'string' ? item.id : '';
+      if (!id) return;
+      var createdAt = typeof item.created_at === 'string' ? item.created_at : '';
+      var message = typeof item.message === 'string' ? item.message : '';
+      if (message) {
+        entries.push({
+          key: id + ':q',
+          id: id,
+          role: 'user',
+          text: message,
+          at: createdAt,
+          status: typeof item.status === 'string' ? item.status : '',
+          acked: item.acked === true
+        });
+      }
+      var reply = typeof item.reply === 'string' ? item.reply : '';
+      if (reply) {
+        entries.push({
+          key: id + ':r',
+          id: id,
+          role: counterpartFor(item.source),
+          text: reply,
+          at: typeof item.replied_at === 'string' && item.replied_at ? item.replied_at : createdAt,
+          status: 'replied',
+          acked: item.acked === true
+        });
+      }
+    });
+    return entries
+      .map(function (entry, index) { return { entry: entry, index: index, time: entryTime(entry.at) }; })
+      .sort(function (a, b) { return a.time - b.time || a.index - b.index; })
+      .map(function (row) { return row.entry; });
+  }
+
+  /** ‘정리’ 기준 시각보다 나중 것만 남긴다(화면 표시 전용, 서버는 그대로). */
+  function clipAgentTimeline(entries, clearedBefore) {
+    var list = Array.isArray(entries) ? entries : [];
+    var boundary = entryTime(clearedBefore);
+    if (!boundary) return list.slice();
+    return list.filter(function (entry) { return entryTime(entry.at) > boundary; });
+  }
+
   var AIROOM = {
     POLL_INTERVAL_MS: POLL_INTERVAL_MS,
+    FEED_POLL_INTERVAL_MS: FEED_POLL_INTERVAL_MS,
     MAX_CHARS: MAX_CHARS,
     FEED_LIMIT: FEED_LIMIT,
+    AGENT_LIMIT: AGENT_LIMIT,
     STORAGE_KEYS: STORAGE_KEYS,
     TARGETS: TARGETS,
     normalizeBaseUrl: normalizeBaseUrl,
@@ -130,7 +215,11 @@
     formatClock: formatClock,
     dayKey: dayKey,
     formatDayLabel: formatDayLabel,
-    buildSendPayload: buildSendPayload
+    buildSendPayload: buildSendPayload,
+    counterpartFor: counterpartFor,
+    agentStatus: agentStatus,
+    buildAgentTimeline: buildAgentTimeline,
+    clipAgentTimeline: clipAgentTimeline
   };
   if (typeof globalThis !== 'undefined') globalThis.AIROOM = AIROOM;
 
@@ -140,6 +229,7 @@
   /* ─────────────────────────── 상태 ─────────────────────────── */
 
   var state = {
+    view: 'office',
     target: 'muse',
     settings: { relayBaseUrl: '', googleClientId: '' },
     session: null,
@@ -158,7 +248,16 @@
     healthCheckedAt: 0,
     seq: 0,
     toastTimer: null,
-    noticeSource: ''
+    noticeSource: '',
+    agent: {
+      items: [],          // 서버 피드 (원본 순서)
+      clearedBefore: '',  // ‘정리’ 기준 시각 — 이보다 이전 항목은 화면에서만 감춤
+      busy: false,
+      sending: false,
+      error: '',
+      lastAt: 0,
+      timer: null
+    }
   };
 
   /* ─────────────────────────── DOM ─────────────────────────── */
@@ -195,6 +294,22 @@
     refreshReplies: document.getElementById('refresh-replies'),
     feed: document.getElementById('feed'),
     notice: document.getElementById('notice'),
+
+    tabOffice: document.getElementById('tab-office'),
+    tabAgents: document.getElementById('tab-agents'),
+    panelOffice: document.getElementById('panel-office'),
+    panelAgents: document.getElementById('panel-agents'),
+    agentPollPill: document.getElementById('agent-poll-pill'),
+    agentPollText: document.getElementById('agent-poll-text'),
+    agentRefresh: document.getElementById('agent-refresh'),
+    agentClear: document.getElementById('agent-clear'),
+    agentFeed: document.getElementById('agent-feed'),
+    agentNotice: document.getElementById('agent-notice'),
+    agentComposer: document.getElementById('agent-composer'),
+    agentMessage: document.getElementById('agent-message'),
+    agentSend: document.getElementById('agent-send'),
+    agentSendLabel: document.getElementById('agent-send-label'),
+    agentCharCount: document.getElementById('agent-char-count'),
 
     composer: document.getElementById('composer'),
     targetPickle: document.getElementById('target-pickle'),
@@ -402,6 +517,7 @@
     removeJSON('session', STORAGE_KEYS.session);
     state.session = null;
     stopPolling();
+    stopAgentPolling();
   }
 
   function handleSessionExpired() {
@@ -675,10 +791,10 @@
       wrap.appendChild(steps);
     } else {
       wrap.appendChild(el('h3', null, '피클AI · 메모 공간'));
-      wrap.appendChild(el('p', null, '아직 피클AI와 이 화면은 직접 연결되지 않았습니다(3단계 예정). 여기 적는 글은 전송되지 않고 이 탭에만 남습니다.'));
+      wrap.appendChild(el('p', null, '여기 적는 글은 전송되지 않고 이 탭에만 남습니다. 피클AI·메타 뮤즈와의 대화는 [에이전트 채팅방] 탭에서 이어가세요.'));
       var steps2 = el('ul', 'empty-steps');
       [
-        ['TIP', '실제 대화는 피클 앱에서 이어가 주세요.'],
+        ['TIP', '상단 [에이전트 채팅방] 탭에서 두 에이전트와 한 대화로 볼 수 있습니다.'],
         ['TIP', '‘메타 뮤즈’를 선택하면 릴레이 큐로 바로 보낼 수 있습니다.']
       ].forEach(function (row) {
         var li = el('li');
@@ -780,6 +896,274 @@
     });
   }
 
+  /* ─────────────────────────── 에이전트 채팅방 (3단계) ─────────────────────────── */
+
+  function loadAgentClear() {
+    var stored = readJSON('session', STORAGE_KEYS.agentClear);
+    state.agent.clearedBefore = stored && typeof stored.before === 'string' ? stored.before : '';
+  }
+
+  function setAgentNotice(text, kind) {
+    if (!text) {
+      UI.agentNotice.hidden = true;
+      UI.agentNotice.textContent = '';
+      UI.agentNotice.className = 'notice';
+      return;
+    }
+    UI.agentNotice.hidden = false;
+    UI.agentNotice.textContent = text;
+    UI.agentNotice.className = 'notice' + (kind ? ' is-' + kind : '');
+  }
+
+  function agentEmptyState() {
+    var wrap = el('div', 'agent-empty');
+    wrap.appendChild(el('div', 'agent-empty-icon', '💬'));
+    wrap.appendChild(el('h3', null, '아직 대화가 없어요'));
+    wrap.appendChild(el('p', null, '아래에 메시지를 보내면 메타 뮤즈·피클AI가 릴레이 큐를 거쳐 답하고, 그 대화가 이 화면에 한 줄로 이어집니다.'));
+    return wrap;
+  }
+
+  function agentClearMark() {
+    var mark = el('div', 'agent-clear-mark');
+    mark.appendChild(el('span', null, '여기까지 정리함 · ' + formatClock(state.agent.clearedBefore)));
+    return mark;
+  }
+
+  function buildAgentMessage(entry) {
+    var isUser = entry.role === 'user';
+    var target = TARGETS[entry.role] || TARGETS.muse;
+    var row = el('div', 'agent-msg ' + (isUser ? 'is-user' : 'is-peer is-' + entry.role));
+
+    if (!isUser) row.appendChild(el('div', 'agent-avatar', target.icon));
+
+    var body = el('div', 'agent-body');
+    if (!isUser) body.appendChild(el('div', 'agent-name', target.name));
+
+    var line = el('div', 'agent-line');
+    var bubble = el('div', 'agent-bubble', entry.text);
+    var meta = el('div', 'agent-meta');
+    meta.appendChild(el('span', 'agent-time', formatClock(entry.at)));
+
+    if (isUser) {
+      var status = agentStatus(entry);
+      meta.appendChild(el('span', status.className, status.text));
+      if (status.waiting) {
+        var dots = el('span', 'pending-dots');
+        dots.appendChild(document.createElement('i'));
+        dots.appendChild(document.createElement('i'));
+        dots.appendChild(document.createElement('i'));
+        meta.appendChild(dots);
+      }
+      line.appendChild(meta);
+      line.appendChild(bubble);
+    } else {
+      line.appendChild(bubble);
+      line.appendChild(meta);
+    }
+
+    body.appendChild(line);
+    row.appendChild(body);
+    return row;
+  }
+
+  function renderAgentFeed(options) {
+    options = options || {};
+    var timeline = clipAgentTimeline(buildAgentTimeline(state.agent.items), state.agent.clearedBefore);
+    UI.agentFeed.textContent = '';
+
+    if (state.agent.clearedBefore) UI.agentFeed.appendChild(agentClearMark());
+
+    if (!state.session || !timeline.length) {
+      UI.agentFeed.appendChild(agentEmptyState());
+      return;
+    }
+
+    var lastDay = '';
+    timeline.forEach(function (entry) {
+      var key = dayKey(entry.at);
+      if (key !== lastDay) {
+        var separator = el('div', 'agent-day');
+        separator.appendChild(el('span', null, formatDayLabel(entry.at)));
+        UI.agentFeed.appendChild(separator);
+        lastDay = key;
+      }
+      UI.agentFeed.appendChild(buildAgentMessage(entry));
+    });
+
+    if (options.forceScroll !== false) UI.agentFeed.scrollTop = UI.agentFeed.scrollHeight;
+  }
+
+  function updateAgentCounter() {
+    var length = UI.agentMessage.value.length;
+    UI.agentCharCount.textContent = formatNumber(length) + ' / ' + formatNumber(MAX_CHARS);
+    var className = 'char-count';
+    if (length > MAX_CHARS) className += ' is-over';
+    else if (length >= MAX_CHARS - 200) className += ' is-warn';
+    UI.agentCharCount.className = className;
+  }
+
+  function autoGrowAgent() {
+    UI.agentMessage.style.height = 'auto';
+    UI.agentMessage.style.height = Math.min(UI.agentMessage.scrollHeight, 140) + 'px';
+  }
+
+  function updateAgentSendState() {
+    var length = UI.agentMessage.value.length;
+    UI.agentSend.disabled = state.agent.sending || !trimText(UI.agentMessage.value) || length > MAX_CHARS;
+    updateAgentCounter();
+  }
+
+  /* ── 28초 새로고침 ── */
+
+  function updateAgentPollUi() {
+    UI.agentPollPill.classList.remove('is-checking', 'is-error');
+    if (!state.session) {
+      UI.agentPollText.textContent = '로그인 필요';
+      return;
+    }
+    if (state.agent.busy) {
+      UI.agentPollPill.classList.add('is-checking');
+      UI.agentPollText.textContent = '새 대화 확인 중…';
+      return;
+    }
+    if (state.agent.error) {
+      UI.agentPollPill.classList.add('is-error');
+      UI.agentPollText.textContent = '확인 실패';
+      return;
+    }
+    UI.agentPollText.textContent = '28초마다 새로고침';
+  }
+
+  function startAgentPolling() {
+    if (!state.session) return;
+    stopAgentPolling();
+    state.agent.timer = window.setInterval(function () {
+      pollAgentFeed('auto');
+    }, FEED_POLL_INTERVAL_MS);
+    updateAgentPollUi();
+    pollAgentFeed('start');
+  }
+
+  function stopAgentPolling() {
+    if (state.agent.timer) {
+      window.clearInterval(state.agent.timer);
+      state.agent.timer = null;
+    }
+    updateAgentPollUi();
+  }
+
+  /** 읽기 전용 피드: 서버의 무엇도 바꾸지 않는다(생성·답변·ack·삭제 없음). */
+  function pollAgentFeed(reason) {
+    if (!state.session) return Promise.resolve();
+    if (state.agent.busy) return Promise.resolve();
+    state.agent.busy = true;
+    updateAgentPollUi();
+
+    return api('/api/agent-chat/feed?limit=' + AGENT_LIMIT)
+      .then(function (data) {
+        var items = data && Array.isArray(data.items) ? data.items : [];
+        state.agent.items = items;
+        state.agent.error = '';
+        state.agent.lastAt = Date.now();
+        setAgentNotice('', '');
+        renderAgentFeed({ forceScroll: true });
+      })
+      .catch(function (error) {
+        state.agent.error = error && error.message ? error.message : '확인 실패';
+        if (error && error.status === 429) {
+          stopAgentPolling();
+          setAgentNotice('요청이 너무 많습니다(429). 자동 새로고침을 멈췄습니다. 잠시 뒤 [새로고침]을 눌러 주세요.', 'error');
+          toast('속도 제한(429)에 걸려 자동 새로고침을 멈췄습니다.', 'error');
+        } else if (error && error.status === 401) {
+          stopAgentPolling();
+          // api()가 세션 만료 화면으로 넘긴다.
+        } else {
+          setAgentNotice('새 대화를 확인하지 못했습니다 — ' + state.agent.error, 'warn');
+        }
+      })
+      .then(function () {
+        state.agent.busy = false;
+        updateAgentPollUi();
+        if (reason === 'manual' && !state.agent.error) toast('새 대화를 확인했습니다.', 'ok');
+      });
+  }
+
+  function refreshAgentFeed() {
+    if (!state.session) {
+      showLogin('세션이 만료되었습니다. 다시 로그인해 주세요.', 'info');
+      return;
+    }
+    if (state.agent.busy) {
+      toast('이미 새 대화를 확인하는 중입니다.', 'info');
+      return;
+    }
+    if (!state.agent.timer) {
+      startAgentPolling();
+      toast('자동 새로고침을 다시 시작했습니다.', 'ok');
+      return;
+    }
+    pollAgentFeed('manual');
+  }
+
+  /**
+   * ‘정리’ — 화면 표시만 지운다. 지금 보이던 가장 최근 항목의 시각을 sessionStorage에 두고
+   * 그 이전 항목을 감춥니다. 서버로는 아무 요청도 보내지 않습니다(삭제 요청 없음, 피드 삭제 불가).
+   */
+  function clearAgentView() {
+    var visible = clipAgentTimeline(buildAgentTimeline(state.agent.items), state.agent.clearedBefore);
+    var clearedBefore = '';
+    for (var index = visible.length - 1; index >= 0; index -= 1) {
+      if (entryTime(visible[index].at)) {
+        clearedBefore = visible[index].at;
+        break;
+      }
+    }
+    if (!clearedBefore) {
+      toast('정리할 대화가 없습니다.', 'info');
+      return;
+    }
+    state.agent.clearedBefore = clearedBefore;
+    writeJSON('session', STORAGE_KEYS.agentClear, { before: clearedBefore });
+    renderAgentFeed({ forceScroll: false });
+    UI.agentFeed.scrollTop = 0;
+    toast('이 화면에서만 정리했습니다. 서버 기록은 그대로입니다.', 'info');
+  }
+
+  function submitAgentComposer() {
+    var check = validateMessage(UI.agentMessage.value);
+    if (!check.ok) {
+      toast(check.message, 'warn');
+      UI.agentMessage.focus();
+      return;
+    }
+    if (state.agent.sending) return;
+    if (!state.session) {
+      handleSessionExpired();
+      return;
+    }
+
+    state.agent.sending = true;
+    updateAgentSendState();
+    var accepted = false;
+
+    api('/api/muse-chat/send', { method: 'POST', body: buildSendPayload(check.value) })
+      .then(function () {
+        accepted = true;
+        UI.agentMessage.value = '';
+        autoGrowAgent();
+        setAgentNotice('', '');
+        toast('보냈습니다. 답변은 28초마다 확인합니다.', 'ok');
+        return pollAgentFeed('sent');
+      })
+      .catch(function (error) {
+        if (!accepted) handleApiError(error, '보내지 못했습니다');
+      })
+      .then(function () {
+        state.agent.sending = false;
+        updateAgentSendState();
+      });
+  }
+
   function updateCounter() {
     var length = UI.message.value.length;
     UI.charCount.textContent = formatNumber(length) + ' / ' + formatNumber(MAX_CHARS);
@@ -852,26 +1236,26 @@
       UI.message.placeholder = '메타 뮤즈에게 지시할 내용을 입력하세요';
       UI.sendLabel.textContent = '보내기';
       UI.targetHint.textContent = '메타 뮤즈에게 보냅니다 · 답변은 25초마다 자동 확인';
-      document.title = 'AI Room · 메타 뮤즈';
+      if (state.view !== 'agents') document.title = 'AI Room · 메타 뮤즈';
     } else {
-      UI.activeMode.textContent = '이 탭 메모 · 직접 연결 전';
+      UI.activeMode.textContent = '이 탭 메모 · 대화는 에이전트 채팅방';
       UI.message.placeholder = '피클AI에게 남길 메모 (이 탭에만 저장)';
       UI.sendLabel.textContent = '메모';
-      UI.targetHint.textContent = '피클AI는 아직 직접 연결 전이라 이 탭에만 저장됩니다';
-      document.title = 'AI Room · 피클AI';
+      UI.targetHint.textContent = '피클AI는 이 탭에만 저장 · 실제 대화는 에이전트 채팅방 탭';
+      if (state.view !== 'agents') document.title = 'AI Room · 피클AI';
     }
 
     if (state.noticeSource !== 'error') {
       setNotice('', '', '');
       if (key === 'pickle') {
-        setNotice('피클AI 직접 연결은 3단계에서 붙습니다. 지금 적는 글은 전송되지 않고 이 탭에만 남습니다.', 'info', 'context');
+        setNotice('피클AI와의 대화는 [에이전트 채팅방] 탭에서 이어가세요. 여기 적는 글은 전송되지 않고 이 탭에만 남습니다.', 'info', 'context');
       }
     }
 
     state.unread[key] = 0;
     renderUnread();
 
-    if (!options.silent) writeJSON('session', STORAGE_KEYS.ui, { target: key });
+    if (!options.silent) writeJSON('session', STORAGE_KEYS.ui, { target: key, view: state.view });
 
     renderFeed({ forceScroll: true });
     autoGrow();
@@ -980,6 +1364,8 @@
     } else {
       UI.pollNext.textContent = '—';
     }
+
+    updateAgentPollUi();
   }
 
   function startPolling() {
@@ -1271,6 +1657,37 @@
 
   /* ─────────────────────────── 화면 전환 ─────────────────────────── */
 
+  function viewTitle() {
+    if (state.view === 'agents') return 'AI Room · 에이전트 채팅방';
+    return state.target === 'pickle' ? 'AI Room · 피클AI' : 'AI Room · 메타 뮤즈';
+  }
+
+  /** 상단 탭: office(비서실) / agents(에이전트 채팅방). 화면 상태만 바꾼다. */
+  function setView(view, options) {
+    options = options || {};
+    state.view = view === 'agents' ? 'agents' : 'office';
+    document.body.dataset.view = state.view;
+    var agents = state.view === 'agents';
+
+    [[UI.tabOffice, !agents], [UI.tabAgents, agents]].forEach(function (pair) {
+      var tab = pair[0];
+      if (!tab) return;
+      tab.setAttribute('aria-selected', pair[1] ? 'true' : 'false');
+      tab.setAttribute('tabindex', pair[1] ? '0' : '-1');
+    });
+
+    UI.panelOffice.hidden = agents;
+    UI.panelAgents.hidden = !agents;
+    document.title = viewTitle();
+
+    if (!options.silent) writeJSON('session', STORAGE_KEYS.ui, { target: state.target, view: state.view });
+
+    if (agents) {
+      renderAgentFeed({ forceScroll: true });
+      updateAgentPollUi();
+    }
+  }
+
   function enterApp() {
     state.session = state.session || loadSession();
     if (!state.session) {
@@ -1278,6 +1695,7 @@
       return;
     }
     loadFeed();
+    loadAgentClear();
     var savedUi = readJSON('session', STORAGE_KEYS.ui);
     if (savedUi && TARGETS[savedUi.target]) state.target = savedUi.target;
 
@@ -1288,14 +1706,18 @@
     renderAccount();
     renderRelay();
     setTarget(state.target, { silent: true });
+    setView(savedUi && savedUi.view === 'agents' ? 'agents' : 'office', { silent: true });
     updateSendState();
+    updateAgentSendState();
     updatePollUi();
     startPolling();
+    startAgentPolling();
     checkHealth({ quiet: true });
   }
 
   function showLogin(message, kind) {
     stopPolling();
+    stopAgentPolling();
     state.session = null;
     UI.appView.hidden = true;
     UI.loginView.hidden = false;
@@ -1320,8 +1742,12 @@
     clearSession();
     removeJSON('session', STORAGE_KEYS.feed);
     removeJSON('session', STORAGE_KEYS.ui);
+    removeJSON('session', STORAGE_KEYS.agentClear);
     state.feed = { muse: [], pickle: [] };
     state.unread = { muse: 0, pickle: 0 };
+    state.agent.items = [];
+    state.agent.clearedBefore = '';
+    state.agent.error = '';
     showLogin('로그아웃했습니다. 세션과 이 탭의 기록을 지웠습니다.', 'info');
   }
 
@@ -1349,6 +1775,38 @@
     });
 
     UI.refreshReplies.addEventListener('click', refreshReplies);
+
+    // 상단 탭 · 에이전트 채팅방
+    function openView(view) {
+      setView(view);
+      (view === 'agents' ? UI.tabAgents : UI.tabOffice).focus();
+    }
+    UI.tabOffice.addEventListener('click', function () { setView('office'); });
+    UI.tabAgents.addEventListener('click', function () { setView('agents'); });
+    [UI.tabOffice, UI.tabAgents].forEach(function (tab) {
+      tab.addEventListener('keydown', function (event) {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        openView(state.view === 'office' ? 'agents' : 'office');
+      });
+    });
+
+    UI.agentComposer.addEventListener('submit', function (event) {
+      event.preventDefault();
+      submitAgentComposer();
+    });
+    UI.agentMessage.addEventListener('input', function () {
+      autoGrowAgent();
+      updateAgentSendState();
+    });
+    UI.agentMessage.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' || event.shiftKey) return;
+      if (event.isComposing || event.keyCode === 229) return; // 한글 조합 중 Enter는 무시
+      event.preventDefault();
+      submitAgentComposer();
+    });
+    UI.agentRefresh.addEventListener('click', refreshAgentFeed);
+    UI.agentClear.addEventListener('click', clearAgentView);
     UI.healthBtn.addEventListener('click', function () { checkHealth({ quiet: false }); });
     UI.relayChip.addEventListener('click', function () { checkHealth({ quiet: false }); });
     UI.loginHealth.addEventListener('click', function () { checkHealth({ quiet: false }); });
@@ -1382,6 +1840,7 @@
 
     window.addEventListener('online', function () {
       if (state.session && !state.pollPaused) pollReplies('online');
+      if (state.session && state.agent.timer) pollAgentFeed('online');
     });
   }
 
@@ -1399,6 +1858,7 @@
 
     renderRelay();
     updateSendState();
+    updateAgentSendState();
     updatePollUi();
 
     if (session) {

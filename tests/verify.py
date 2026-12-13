@@ -170,8 +170,48 @@ REQUIRED_IDS = [
     "poll-pill", "refresh-replies", "notice", "settings-dialog",
     "setting-relay", "setting-client", "relay-status-text", "poll-next",
     "session-email", "health-btn",
+    # 3단계 — 상단 탭과 에이전트 채팅방
+    "tab-office", "tab-agents", "panel-office", "panel-agents",
+    "agent-feed", "agent-composer", "agent-message", "agent-send",
+    "agent-clear", "agent-refresh", "agent-poll-pill", "agent-poll-text",
+    "agent-char-count",
 ]
 check("핵심 UI id 존재", all(element_id in parser.ids for element_id in REQUIRED_IDS))
+
+# ── 3단계: 상단 탭 ──
+check("상단 탭 2개(role=tab)", html_src.count('role="tab"') == 2)
+check("탭 목록 role=tablist", 'role="tablist"' in html_src)
+check(
+    "탭 aria-controls 연결",
+    parser.attrs.get("tab-office", {}).get("aria-controls") == "panel-office"
+    and parser.attrs.get("tab-agents", {}).get("aria-controls") == "panel-agents",
+)
+check(
+    "기본 선택 탭은 비서실",
+    parser.attrs.get("tab-office", {}).get("aria-selected") == "true"
+    and parser.attrs.get("tab-agents", {}).get("aria-selected") == "false",
+)
+check("비서실 탭 이름", ">비서실<" in html_src)
+check("에이전트 채팅방 탭 이름", ">에이전트 채팅방<" in html_src)
+check("비서실 패널 role=tabpanel", parser.attrs.get("panel-office", {}).get("role") == "tabpanel")
+check("에이전트 패널 role=tabpanel", parser.attrs.get("panel-agents", {}).get("role") == "tabpanel")
+check("에이전트 패널 초기 숨김", re.search(r'id="panel-agents"[^>]*\bhidden\b', html_src) is not None)
+check("비서실 패널 초기 표시", re.search(r'id="panel-office"[^>]*\bhidden\b', html_src) is None)
+
+# ── 3단계: 에이전트 채팅방 UI ──
+check("에이전트 메시지 4,000자 제한", re.search(r'id="agent-message"[^>]*maxlength="4000"', html_src) is not None)
+check("에이전트 전송 버튼",
+      re.search(r'<button[^>]*type="submit"[^>]*id="agent-send"', html_src) is not None
+      or re.search(r'<button[^>]*id="agent-send"[^>]*type="submit"', html_src) is not None)
+check("정리 버튼", 'id="agent-clear"' in html_src and '>정리</button>' in html_src)
+check(
+    "정리 버튼은 화면에서만 지운다고 안내",
+    re.search(r'id="agent-clear"[^>]*title="[^"]*이 화면에서만', html_src) is not None,
+)
+check("새로고침 버튼", 'id="agent-refresh"' in html_src)
+check("28초 새로고침 표시", "28초" in html_src)
+check("날짜·시간 표시 영역", 'id="agent-feed"' in html_src and 'class="agent-feed"' in html_src)
+check("두 에이전트 이름 병기", "메타 뮤즈" in html_src and "피클AI" in html_src)
 
 pickle_attrs = parser.attrs.get("target-pickle", {})
 muse_attrs = parser.attrs.get("target-muse", {})
@@ -238,9 +278,17 @@ else:
           if (!A) return JSON.stringify({ has: false });
           var long4000 = new Array(4001).join('x');
           var long4001 = long4000 + 'x';
+          var timelineItems = [
+            { id: 'mc_a', message: '첫 지시', source: 'dashboard', status: 'replied', created_at: '2026-12-13T13:00:00Z', reply: '첫 답변', replied_at: '2026-12-13T13:00:20Z', acked: true },
+            { id: 'mc_b', message: '두 번째 지시', source: 'dashboard', status: 'pending', created_at: '2026-12-13T13:05:00Z', reply: null, replied_at: null, acked: false },
+            { id: 'mc_c', message: '피클에게', source: 'pickle', status: 'replied', created_at: '2026-12-13T13:06:00Z', reply: '피클 답변', replied_at: '2026-12-13T13:06:10Z', acked: false }
+          ];
+          var tl = A.buildAgentTimeline(timelineItems);
           return JSON.stringify({
             has: true,
             poll: String(A.POLL_INTERVAL_MS),
+            feed_poll: String(A.FEED_POLL_INTERVAL_MS),
+            agent_limit: A.AGENT_LIMIT,
             max: A.MAX_CHARS,
             base_bare: A.normalizeBaseUrl('airoom-relay.onrender.com/'),
             base_full: A.normalizeBaseUrl('https://airoom-relay.onrender.com/?x=1#y'),
@@ -260,7 +308,21 @@ else:
             icons_distinct: A.TARGETS.muse.icon !== A.TARGETS.pickle.icon,
             session_key: A.STORAGE_KEYS.session,
             feed_key: A.STORAGE_KEYS.feed,
-            settings_key: A.STORAGE_KEYS.settings
+            settings_key: A.STORAGE_KEYS.settings,
+            clear_key: A.STORAGE_KEYS.agentClear,
+            cp_dashboard: A.counterpartFor('dashboard'),
+            cp_pickle: A.counterpartFor('pickle'),
+            cp_pickle_upper: A.counterpartFor('PICKLE-AI'),
+            cp_muse: A.counterpartFor('muse'),
+            tl_len: tl.length,
+            tl_roles: tl.map(function (e) { return e.role; }).join(','),
+            tl_texts: tl.map(function (e) { return e.text; }).join('|'),
+            clipped_len: A.clipAgentTimeline(tl, '2026-12-13T13:04:00Z').length,
+            clipped_none: A.clipAgentTimeline(tl, '').length,
+            clipped_all: A.clipAgentTimeline(tl, '2026-12-13T13:06:10Z').length,
+            status_pending: A.agentStatus({ status: 'pending', acked: false }).text,
+            status_read: A.agentStatus({ status: 'replied', acked: true }).text,
+            status_replied: A.agentStatus({ status: 'replied', acked: false }).text
           });
         })();
         """
@@ -288,6 +350,32 @@ else:
             "저장 키 분리(session/feed/settings)",
             len({data.get("session_key"), data.get("feed_key"), data.get("settings_key")}) == 3,
         )
+
+        # ── 3단계 — 28초 피드 · 대화 타임라인 순수 함수 ──
+        check("에이전트 피드 주기 28000ms", data.get("feed_poll") == "28000", str(data.get("feed_poll")))
+        check("피드 limit 100", data.get("agent_limit") == 100)
+        check("상대 판별: dashboard → 메타 뮤즈", data.get("cp_dashboard") == "muse")
+        check("상대 판별: pickle → 피클AI", data.get("cp_pickle") == "pickle")
+        check("상대 판별: PICKLE-AI → 피클AI", data.get("cp_pickle_upper") == "pickle")
+        check("상대 판별: muse → 메타 뮤즈", data.get("cp_muse") == "muse")
+        check("타임라인: 지시/답변 5건 펼침", data.get("tl_len") == 5, str(data.get("tl_len")))
+        check(
+            "타임라인: 역할 순서(user/muse/user/user/pickle)",
+            data.get("tl_roles") == "user,muse,user,user,pickle",
+            str(data.get("tl_roles")),
+        )
+        check(
+            "타임라인: 시간순 정렬",
+            data.get("tl_texts") == "첫 지시|첫 답변|두 번째 지시|피클에게|피클 답변",
+            str(data.get("tl_texts")),
+        )
+        check("정리: 기준 이전 항목 감춤", data.get("clipped_len") == 3, str(data.get("clipped_len")))
+        check("정리: 기준 없으면 전부 표시", data.get("clipped_none") == 5)
+        check("정리: 최신 시각 기준이면 전부 감춤", data.get("clipped_all") == 0)
+        check("상태: 대기 중 → 답변 대기", data.get("status_pending") == "답변 대기")
+        check("상태: acked → 읽음", data.get("status_read") == "읽음")
+        check("상태: 답변만 온 경우 → 답변 도착", data.get("status_replied") == "답변 도착")
+        check("정리 기준 저장 키(sessionStorage)", isinstance(data.get("clear_key"), str) and "airoom." in data.get("clear_key"))
 
 # ─────────────────────────── app.js 정적 규칙 ───────────────────────────
 
@@ -341,6 +429,42 @@ check("대화 기록 200건 제한", "FEED_LIMIT = 200" in app_src)
 check("지시 대상 상태 반영", "document.body.dataset.target = key" in app_src)
 check("피클AI는 전송하지 않음", "function sendLocalMemo(" in app_src and "addItem('pickle'" in app_src)
 
+# ── 3단계: 에이전트 채팅방 ──
+check("28초 피드 상수", re.search(r"FEED_POLL_INTERVAL_MS\s*=\s*28000\b", app_src) is not None)
+check(
+    "28초 setInterval 새로고침",
+    re.search(
+        r"setInterval\(function \(\) \{\s*pollAgentFeed\('auto'\);\s*\},\s*FEED_POLL_INTERVAL_MS\);",
+        app_src,
+    )
+    is not None,
+)
+check("피드 엔드포인트 사용", "/api/agent-chat/feed" in app_src)
+check(
+    "피드 limit 전달",
+    re.search(r"api\('/api/agent-chat/feed\?limit=' \+ AGENT_LIMIT\)", app_src) is not None,
+)
+check("로그인 후 에이전트 폴링 시작", "startAgentPolling();" in section("function enterApp(", "function showLogin("))
+check("세션 없으면 에이전트 폴링 중단", "stopAgentPolling();" in section("function clearSession(", "function handleSessionExpired("))
+check("로그아웃 시 세션·기록과 함께 폴링 중단", "stopAgentPolling();" in section("function clearSession(", "function handleSessionExpired(") and "removeJSON('session', STORAGE_KEYS.agentClear)" in app_src)
+
+clear_view = section("function clearAgentView(", "function submitAgentComposer(")
+check("정리 버튼 존재", "function clearAgentView(" in app_src)
+check("정리 버튼은 서버 요청 없음", clear_view and "api(" not in clear_view)
+check("정리 기준 시각을 sessionStorage에 저장", "writeJSON('session', STORAGE_KEYS.agentClear" in clear_view)
+check("정리 안내: 화면에서만", "이 화면에서만" in clear_view)
+check("삭제 요청(DELETE) 없음", "DELETE" not in app_src)
+check("탭 전환 함수", "function setView(" in app_src and "UI.panelAgents.hidden" in app_src)
+check("비서실·에이전트 탭 이벤트", "UI.tabAgents.addEventListener('click'" in app_src and "UI.tabOffice.addEventListener('click'" in app_src)
+check("읽음 표시 구현", "'읽음'" in app_src)
+check("답변 대기 표시", "'답변 대기'" in app_src)
+check("날짜 라벨 재사용", "formatDayLabel(entry.at)" in app_src)
+check("에이전트 피드 textContent 렌더", "UI.agentFeed.textContent = ''" in app_src)
+check("대화 타임라인 사용", "buildAgentTimeline(" in app_src and "clipAgentTimeline(" in app_src)
+check("에이전트 입력 4,000자 검증", "validateMessage(UI.agentMessage.value)" in app_src)
+check("에이전트 전송 본문 재사용", "buildSendPayload(check.value)" in app_src)
+check("에이전트 피드 요청도 세션 토큰(api 헬퍼)", "api('/api/agent-chat/feed" in app_src)
+
 DANGEROUS = {
     "innerHTML": r"\.innerHTML\s*=",
     "outerHTML": r"\.outerHTML\s*=",
@@ -367,6 +491,31 @@ check("CSS 대상 버튼 스타일", ".target-btn" in css_src and 'aria-pressed=
 check("CSS 반응형 레이아웃", "grid-template-columns" in css_src)
 check("CSS 모바일 분기", re.search(r"@media \(max-width: 720px\)", css_src) is not None)
 check("CSS 토스트/피드", ".toast" in css_src and ".feed" in css_src)
+
+# ── 3단계: 에이전트 채팅방 스타일 ──
+check("CSS 카카오 노랑 #FEE500", "#FEE500" in css_src)
+check(
+    "CSS 에이전트 채팅 max-width 560px",
+    re.search(r"\.agent-chat\s*\{[^}]*max-width:\s*560px", css_src, re.S) is not None,
+)
+check("CSS 채팅 영역 가운데 정렬", re.search(r"\.agent-chat\s*\{[^}]*margin:\s*0 auto", css_src, re.S) is not None)
+check(
+    "CSS 내 메시지 오른쪽 정렬",
+    re.search(r"\.agent-msg\.is-user\s*\{[^}]*justify-content:\s*flex-end", css_src) is not None,
+)
+check(
+    "CSS 상대 메시지 왼쪽 정렬",
+    re.search(r"\.agent-msg\.is-peer\s*\{[^}]*justify-content:\s*flex-start", css_src) is not None,
+)
+check(
+    "CSS 내 말풍선 카카오 노랑",
+    re.search(r"\.agent-msg\.is-user \.agent-bubble\s*\{[^}]*background:\s*var\(--kakao\)", css_src) is not None,
+)
+check("CSS 상대 아바타·이름", ".agent-avatar" in css_src and ".agent-name" in css_src)
+check("CSS 날짜 구분선", ".agent-day" in css_src)
+check("CSS 정리 구분선", ".agent-clear-mark" in css_src)
+check("CSS 피드 스크롤", re.search(r"\.agent-feed\s*\{[^}]*overflow-y:\s*auto", css_src, re.S) is not None)
+check("CSS 탭 스타일", ".tab-btn" in css_src and 'aria-selected="true"' in css_src)
 
 # ─────────────────────────── README ───────────────────────────
 

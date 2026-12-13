@@ -158,11 +158,12 @@ PRELUDE = r"""
     }
   };
   idList.forEach(function (elementId) { var node = new Element('div'); node.id = elementId; elementMap[elementId] = node; });
-  ['message', 'setting-relay', 'setting-client'].forEach(function (elementId) {
+  ['message', 'setting-relay', 'setting-client', 'agent-message'].forEach(function (elementId) {
     elementMap[elementId].tagName = 'TEXTAREA';
   });
-  ['composer', 'settings-form'].forEach(function (elementId) { elementMap[elementId].tagName = 'FORM'; });
-  ['target-pickle', 'target-muse', 'send-btn', 'settings-btn', 'logout-btn'].forEach(function (elementId) {
+  ['composer', 'settings-form', 'agent-composer'].forEach(function (elementId) { elementMap[elementId].tagName = 'FORM'; });
+  ['target-pickle', 'target-muse', 'send-btn', 'settings-btn', 'logout-btn',
+   'agent-send', 'agent-refresh', 'agent-clear', 'tab-office', 'tab-agents'].forEach(function (elementId) {
     elementMap[elementId].tagName = 'BUTTON';
   });
   elementMap['settings-dialog'].tagName = 'DIALOG';
@@ -207,7 +208,25 @@ PRELUDE = r"""
       return respond(200, { ok: true, token: 'login-token', expires_at: 4102444800, email: 'runtime@example.com', name: '런타임' });
     }
     if (path.indexOf('/api/muse-chat/send') === 0) {
+      var sent = JSON.parse(call.body || '{}');
+      // 릴레이 큐는 공유되므로 에이전트 채팅방 피드에도 같은 항목이 생긴다.
+      if (globalThis.__test && globalThis.__test.agentFeed && sent && sent.message) {
+        globalThis.__test.agentFeed.push({
+          id: 'srv-agent-' + (globalThis.__test.agentFeed.length + 1),
+          message: sent.message,
+          source: sent.source || 'dashboard',
+          status: 'pending',
+          created_at: '2026-12-13T13:30:00Z',
+          reply: null,
+          replied_at: null,
+          acked: false
+        });
+      }
       return respond(200, { ok: true, id: 'srv-sent', status: 'pending', created_at: '2026-12-13T13:00:00Z' });
+    }
+    if (path.indexOf('/api/agent-chat/feed') === 0) {
+      var items = globalThis.__test.agentFeed || [];
+      return respond(200, { ok: true, count: items.length, items: items });
     }
     if (path.indexOf('/api/muse-chat/replies') === 0) {
       return respond(200, { ok: true, count: globalThis.__test.replies.length, items: globalThis.__test.replies });
@@ -259,6 +278,7 @@ PRELUDE = r"""
     calls: calls,
     acks: acks,
     replies: [],
+    agentFeed: [],
     intervals: intervals,
     timeouts: timeouts,
     fire: function (elementId, type, event) {
@@ -311,6 +331,12 @@ ctx.eval(
       replied_at: '2026-12-13T13:00:10Z',
       acked: false
     }];
+    __test.agentFeed = [
+      { id: 'mc_old', message: '어제 남긴 지시', source: 'dashboard', status: 'replied', created_at: '2026-12-12T10:00:00Z', reply: '어제 답변입니다.', replied_at: '2026-12-12T10:00:30Z', acked: true },
+      { id: 'mc_today', message: '오늘 확인 부탁해', source: 'dashboard', status: 'replied', created_at: '2026-12-13T13:00:00Z', reply: '확인했습니다.', replied_at: '2026-12-13T13:00:20Z', acked: false },
+      { id: 'mc_wait', message: '아직 답변 없는 지시', source: 'dashboard', status: 'pending', created_at: '2026-12-13T13:05:00Z', reply: null, replied_at: null, acked: false },
+      { id: 'mc_pickle', message: '피클에게 남긴 지시', source: 'pickle', status: 'replied', created_at: '2026-12-13T13:06:00Z', reply: '피클 답변입니다.', replied_at: '2026-12-13T13:06:10Z', acked: false }
+    ];
     """
 )
 
@@ -382,7 +408,7 @@ check("전송 후 상태 표시", "전달됨 · 답변 대기" in js("__test.ele
 # ── 피클AI 선택 ──────────────────────────────────────────────────────
 ctx.eval("__test.fire('target-pickle', 'click');")
 check("피클AI 선택 상태", js("document.body.dataset.target") == "pickle")
-check("피클AI 안내 문구", "3단계" in js("__test.elements.notice.textContent"))
+check("피클AI 안내 문구", "에이전트 채팅방" in js("__test.elements.notice.textContent"))
 check("피클AI 입력 안내", "메모" in js("__test.elements.message.placeholder"))
 check("피클AI 전송 버튼 라벨", js("__test.elements['send-label'].textContent") == "메모")
 
@@ -400,6 +426,143 @@ ctx.eval("__test.elements.message.value = new Array(4002).join('x'); __test.fire
 flush()
 check("4,001자는 전송하지 않음", len(js("__test.calls")) == before)
 check("길이 초과 안내", "4,000자" in js("__test.elements.toast.textContent"))
+
+# ── 3단계: 에이전트 채팅방 탭 ────────────────────────────────────────
+delays = js("__test.activeIntervals()")
+check("28초 피드 인터벌 등록", 28000 in delays, str(delays))
+feed_calls = [call for call in js("__test.calls") if "/api/agent-chat/feed" in call["url"]]
+check("피드 조회 호출", len(feed_calls) >= 1)
+check("피드 조회는 GET", bool(feed_calls) and feed_calls[0]["method"] == "GET")
+check(
+    "피드 조회는 Bearer 세션 토큰",
+    bool(feed_calls) and feed_calls[0]["headers"].get("Authorization") == "Bearer test-session-token",
+)
+check(
+    "피드 조회에 limit=100",
+    bool(feed_calls) and feed_calls[0]["url"].endswith("/api/agent-chat/feed?limit=100"),
+    feed_calls[0]["url"] if feed_calls else "",
+)
+check(
+    "피드 요청에 공용 키 헤더 없음",
+    all(
+        not any(name.lower() in ("x-api-key", "x-office-key", "x-bridge-key") for name in call["headers"])
+        for call in feed_calls
+    ),
+)
+
+check(
+    "처음엔 비서실 탭",
+    js("__test.elements['panel-agents'].hidden") is True
+    and js("__test.elements['panel-office'].hidden") is False,
+)
+check("비서실 탭 선택 상태", js("__test.elements['tab-office'].getAttribute('aria-selected')") == "true")
+
+ctx.eval("__test.fire('tab-agents', 'click');")
+flush()
+check(
+    "에이전트 탭 전환",
+    js("__test.elements['panel-agents'].hidden") is False
+    and js("__test.elements['panel-office'].hidden") is True,
+)
+check(
+    "탭 aria-selected 갱신",
+    js("__test.elements['tab-agents'].getAttribute('aria-selected')") == "true"
+    and js("__test.elements['tab-office'].getAttribute('aria-selected')") == "false",
+)
+check("화면 상태 저장", "agents" in (js("__test.sessionStorage.getItem('airoom.ui.v1')") or ""))
+
+agent_text = js("__test.elements['agent-feed'].textContent")
+for text in (
+    "어제 남긴 지시",
+    "어제 답변입니다.",
+    "오늘 확인 부탁해",
+    "확인했습니다.",
+    "아직 답변 없는 지시",
+    "피클 답변입니다.",
+):
+    check(f"채팅방 표시: {text}", text in agent_text)
+check("상대 이름 표시", "메타 뮤즈" in agent_text and "피클AI" in agent_text)
+check("읽음 표시(acked)", "읽음" in agent_text)
+check("답변 대기 표시(pending)", "답변 대기" in agent_text)
+check("날짜 구분선", "12월 12일" in agent_text and "12월 13일" in agent_text)
+check("시각 HH:MM 표시", re.search(r"\d{2}:\d{2}", agent_text) is not None, agent_text[:80])
+
+classes = js(
+    """(function () {
+      var out = [];
+      function walk(node) {
+        for (var i = 0; i < node.children.length; i++) {
+          out.push(node.children[i].className || '');
+          walk(node.children[i]);
+        }
+      }
+      walk(__test.elements['agent-feed']);
+      return out;
+    })()"""
+)
+check("내 메시지 오른쪽 정렬 클래스", any("is-user" in name for name in classes), str(classes[:6]))
+check("상대 메시지 왼쪽 정렬 클래스", any("is-peer" in name for name in classes))
+check("상대 아바타", any("agent-avatar" in name for name in classes))
+check("날짜 구분 클래스", any("agent-day" in name for name in classes))
+check("말풍선 클래스", any("agent-bubble" in name for name in classes))
+
+# ── 채팅방에서 보내기 ──────────────────────────────────────────────
+before = len(js("__test.calls"))
+ctx.eval(
+    "__test.elements['agent-message'].value = '채팅방에서 보냅니다'; __test.fire('agent-message', 'input'); __test.fire('agent-composer', 'submit');"
+)
+flush()
+new_calls = js("__test.calls")[before:]
+send_calls = [call for call in new_calls if "/api/muse-chat/send" in call["url"]]
+check("채팅방 전송 호출", len(send_calls) == 1, str(len(send_calls)))
+if send_calls:
+    check("채팅방 전송 POST", send_calls[0]["method"] == "POST")
+    check("채팅방 전송 인증은 세션 토큰", send_calls[0]["headers"].get("Authorization") == "Bearer test-session-token")
+    check(
+        "채팅방 전송 본문 {message, source: dashboard}",
+        json.loads(send_calls[0]["body"]) == {"message": "채팅방에서 보냅니다", "source": "dashboard"},
+        send_calls[0]["body"],
+    )
+check("전송 후 피드 새로고침", any("/api/agent-chat/feed" in call["url"] for call in new_calls))
+check("보낸 메시지 채팅방 표시", "채팅방에서 보냅니다" in js("__test.elements['agent-feed'].textContent"))
+check("전송 후 입력창 비움", js("__test.elements['agent-message'].value") == "")
+
+# ── 채팅방 4,000자 제한 ────────────────────────────────────────────
+before = len(js("__test.calls"))
+ctx.eval(
+    "__test.elements['agent-message'].value = new Array(4002).join('x'); __test.fire('agent-message', 'input'); __test.fire('agent-composer', 'submit');"
+)
+flush()
+check("채팅방 4,001자는 전송 안 함", len(js("__test.calls")) == before)
+check("채팅방 길이 초과 안내", "4,000자" in js("__test.elements.toast.textContent"))
+ctx.eval("__test.elements['agent-message'].value = ''; __test.fire('agent-message', 'input');")
+
+# ── 정리: 이 화면에서만 ─────────────────────────────────────────────
+before = len(js("__test.calls"))
+ctx.eval("__test.fire('agent-clear', 'click');")
+flush()
+agent_text = js("__test.elements['agent-feed'].textContent")
+check("정리: 서버 요청 없음", len(js("__test.calls")) == before, f"{len(js('__test.calls')) - before}건 추가")
+check("정리: DELETE 요청 없음", all(call["method"] != "DELETE" for call in js("__test.calls")))
+check(
+    "정리: 이전 대화 감춤",
+    "어제 답변입니다." not in agent_text and "아직 답변 없는 지시" not in agent_text and "채팅방에서 보냅니다" not in agent_text,
+)
+check("정리: 기준 시각 저장", "before" in (js("__test.sessionStorage.getItem('airoom.agent.clear.v1')") or ""))
+check("정리: 화면에서만 안내", "이 화면에서만" in js("__test.elements.toast.textContent"))
+check("정리: 구분선 표시", "여기까지 정리함" in agent_text)
+check("정리 후에도 28초 자동 확인 유지", 28000 in js("__test.activeIntervals()"))
+ctx.eval("__test.fire('agent-clear', 'click');")
+check("정리: 다시 눌러도 안전", "정리할 대화가 없습니다." in js("__test.elements.toast.textContent"))
+
+# ── 비서실 탭 복귀 ────────────────────────────────────────────────
+ctx.eval("__test.fire('tab-office', 'click');")
+check(
+    "비서실 탭 복귀",
+    js("__test.elements['panel-office'].hidden") is False
+    and js("__test.elements['panel-agents'].hidden") is True,
+)
+check("비서실 25초 폴링 유지", 25000 in js("__test.activeIntervals()"))
 
 # ── 설정 저장 ────────────────────────────────────────────────────────
 ctx.eval("__test.fire('settings-btn', 'click');")
