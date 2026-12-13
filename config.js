@@ -10,5 +10,5 @@
  */
 window.AIROOM_CONFIG = Object.freeze({
   RELAY_BASE_URL: "https://airoom-relay.onrender.com",
-  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_ID: "72002162467-op6ib1l7p7pssfcut462dhainiukvl9k.apps.googleusercontent.com"
 });
