@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>말로 쓰기 — AI 음성 받아쓰기</title>
+  <meta name="description" content="말하면 깔끔한 글로 정리해 주고 원터치로 복사하는 개인용 음성 받아쓰기 앱">
+  <meta name="theme-color" content="#4f46e5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="말로 쓰기">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script>
+    // 첫 화면 깜빡임 방지: 저장된 테마를 스타일 적용 전에 붙인다.
+    try {
+      var t = localStorage.getItem('voice.theme.v1');
+      if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
+        </span>
+        <div class="brand-text">
+          <h1>말로 쓰기</h1>
+          <p class="sub">말하면 글로 정리해 드려요</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="installBtn" class="icon-btn" type="button" aria-label="홈 화면에 추가" title="홈 화면에 추가" hidden>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </button>
+        <button id="themeBtn" class="icon-btn" type="button" aria-label="테마 바꾸기" title="테마: 자동">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn" type="button" aria-label="AI 설정" title="AI 설정">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="card input-card" aria-labelledby="dictationTitle">
+        <div class="card-head">
+          <h2 id="dictationTitle">받아쓰기</h2>
+          <div class="head-actions">
+            <button id="clearInputBtn" class="ghost small" type="button">지우기</button>
+          </div>
+        </div>
+        <div class="transcript-wrap">
+          <textarea id="transcript" rows="5" placeholder="아래 마이크 버튼을 누르고 말해 보세요. 받아쓴 글은 여기서 직접 고칠 수 있어요." spellcheck="false" aria-label="받아쓴 글"></textarea>
+          <div id="interim" class="interim" aria-live="polite" hidden></div>
+        </div>
+        <p id="listenStatus" class="listen-status" role="status" aria-live="polite">마이크를 누르면 받아쓰기를 시작해요</p>
+      </section>
+
+      <section class="card modes-card" aria-labelledby="modesTitle">
+        <div class="card-head">
+          <h2 id="modesTitle">AI 말투 다듬기</h2>
+          <div class="head-actions">
+            <span id="modeStatus" class="mode-status" hidden>다듬는 중…</span>
+            <span id="providerBadge" class="badge">기본 정리</span>
+          </div>
+        </div>
+        <div class="mode-grid" id="modeGrid">
+          <button class="mode-btn" type="button" data-mode="clean">
+            <span class="m-icon" aria-hidden="true">✨</span>
+            <b>깔끔하게</b>
+            <small>추임새 제거·문장 정리</small>
+          </button>
+          <button class="mode-btn" type="button" data-mode="kakao">
+            <span class="m-icon" aria-hidden="true">💬</span>
+            <b>카톡·문자</b>
+            <small>짧고 읽기 편한 메시지</small>
+          </button>
+          <button class="mode-btn" type="button" data-mode="blog">
+            <span class="m-icon" aria-hidden="true">📝</span>
+            <b>블로그 초안</b>
+            <small>과한 AI 티 없이 문단으로</small>
+          </button>
+          <button class="mode-btn" type="button" data-mode="memo">
+            <span class="m-icon" aria-hidden="true">✅</span>
+            <b>메모·할일</b>
+            <small>핵심 요약·체크리스트</small>
+          </button>
+        </div>
+      </section>
+
+      <section class="card result-card" id="resultCard" aria-labelledby="resultTitle" hidden>
+        <div class="card-head">
+          <h2 id="resultTitle">다듬은 결과</h2>
+          <div class="head-actions">
+            <button id="useResultBtn" class="ghost small" type="button" title="결과를 받아쓰기 칸으로 옮겨 더 고치기">원문에 넣기</button>
+            <button id="copyBtn" class="primary small" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              복사
+            </button>
+          </div>
+        </div>
+        <p id="resultMeta" class="result-meta"></p>
+        <div id="result" class="result" role="textbox" aria-readonly="true" aria-label="다듬은 결과"></div>
+      </section>
+
+      <section class="card history-card" aria-labelledby="historyTitle">
+        <div class="card-head">
+          <h2 id="historyTitle">최근 기록</h2>
+          <div class="head-actions">
+            <button id="clearHistoryBtn" class="ghost small danger-text" type="button">전체 삭제</button>
+          </div>
+        </div>
+        <ul id="historyList" class="history-list"></ul>
+        <p id="historyEmpty" class="empty">아직 기록이 없어요. 다듬은 결과가 여기에 최대 20개까지 남아요.</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      음성 인식은 브라우저의 Web Speech API를 쓰고, API 키는 이 기기 브라우저에만 저장돼요.
+    </footer>
+  </div>
+
+  <div class="mic-dock">
+    <button id="micBtn" class="mic-btn" type="button" aria-label="음성 받아쓰기 시작" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3" fill="currentColor" stroke="none"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
+    </button>
+    <div id="micLabel" class="mic-label">누르고 말하기</div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="settingsDialog" class="sheet" aria-labelledby="settingsTitle">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="settingsTitle">AI 설정</h2>
+        <button id="closeSettingsBtn" class="icon-btn" type="button" aria-label="닫기">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="sheet-body">
+        <p class="hint">API 키는 서버가 아니라 <b>이 브라우저(localStorage)</b>에만 저장돼요. 공개 저장소에 올라가지 않아요. 키가 없어도 기본 로컬 정리로 바로 쓸 수 있어요.</p>
+
+        <p class="field-label" id="providerLabel">AI 제공자</p>
+        <div class="provider-list" role="radiogroup" aria-labelledby="providerLabel">
+          <label class="provider-option">
+            <input type="radio" name="provider" value="gemini" checked>
+            <span class="provider-body">
+              <span class="p-name">Google Gemini <em class="p-tag">추천 · 무료</em></span>
+              <span class="p-desc">Google AI Studio 무료 키 · gemini-2.5-flash</span>
+            </span>
+          </label>
+          <label class="provider-option">
+            <input type="radio" name="provider" value="openai">
+            <span class="provider-body">
+              <span class="p-name">OpenAI</span>
+              <span class="p-desc">유료 API 키 · gpt-4o-mini</span>
+            </span>
+          </label>
+          <label class="provider-option">
+            <input type="radio" name="provider" value="openrouter">
+            <span class="provider-body">
+              <span class="p-name">OpenRouter</span>
+              <span class="p-desc">여러 모델을 한 키로 · 기본 google/gemini-2.0-flash-001</span>
+            </span>
+          </label>
+          <label class="provider-option">
+            <input type="radio" name="provider" value="anthropic">
+            <span class="provider-body">
+              <span class="p-name">Anthropic Claude</span>
+              <span class="p-desc">유료 API 키 · 기본 claude-3-5-haiku-latest</span>
+            </span>
+          </label>
+          <label class="provider-option">
+            <input type="radio" name="provider" value="none">
+            <span class="provider-body">
+              <span class="p-name">API 키 없이 기본 정리</span>
+              <span class="p-desc">이 브라우저에서 추임새·문장 부호·줄바꿈만 정리</span>
+            </span>
+          </label>
+        </div>
+
+        <div id="keyFields">
+          <div class="field">
+            <label for="apiKey">API 키</label>
+            <div class="key-row">
+              <input id="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="API 키를 붙여넣으세요">
+              <button id="toggleKeyBtn" class="ghost small" type="button">보기</button>
+            </div>
+          </div>
+
+          <div id="geminiGuide" class="guide-box">
+            <p class="guide-title">Google Gemini 무료 키 받기</p>
+            <ol class="guide-steps">
+              <li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a> 열기</li>
+              <li><b>API 키 만들기</b> → 키 복사</li>
+              <li>위 칸에 붙여넣고 <b>저장</b></li>
+            </ol>
+          </div>
+
+          <p id="keyHint" class="hint"></p>
+
+          <div class="field">
+            <label for="modelInput">모델</label>
+            <input id="modelInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="">
+          </div>
+        </div>
+
+        <div class="sheet-actions">
+          <button id="saveSettingsBtn" class="primary" type="button">저장</button>
+          <button id="forgetKeyBtn" class="ghost danger-text" type="button">이 제공자의 키 지우기</button>
+        </div>
+
+        <p class="hint install-hint">홈 화면에 추가: 브라우저 메뉴(⋮) → <b>홈 화면에 추가</b> 또는 상단 설치 버튼을 누르세요.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
