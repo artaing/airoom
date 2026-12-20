@@ -1,7 +1,7 @@
 /* 말로 쓰기 — 서비스 워커 (voice/ 범위에서만 동작)
  * 페이지는 네트워크 우선(오프라인일 때만 캐시), 정적 파일은 캐시 우선 + 뒤에서 갱신.
  */
-const CACHE_NAME = 'voice-app-v1';
+const CACHE_NAME = 'voice-app-v2';
 const APP_SHELL = [
   './',
   './index.html',

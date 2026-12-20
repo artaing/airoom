@@ -364,12 +364,16 @@
   function friendlyAIError(err, provider) {
     const p = PROVIDERS[provider] ? PROVIDERS[provider].short : 'AI';
     const status = err && err.status;
+    const rawMsg = err && err.message ? String(err.message) : '';
+    if (/api key not valid|api_key_invalid|invalid api key/i.test(rawMsg)) {
+      return `${p} API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.`;
+    }
     if (status === 401 || status === 403) return `${p} API 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.`;
     if (status === 429) return `${p} 사용 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.`;
     if (status === 404) return `${p} 모델을 찾을 수 없어요. 설정에서 모델 이름을 확인해 주세요.`;
     if (status >= 500) return `${p} 서버가 잠시 불안정해요. 잠시 뒤 다시 시도해 주세요.`;
     if (err instanceof TypeError) return `${p}에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.`;
-    const msg = err && err.message ? String(err.message).slice(0, 140) : '알 수 없는 오류';
+    const msg = rawMsg ? rawMsg.slice(0, 140) : '알 수 없는 오류';
     return `${p} 호출 실패: ${msg}`;
   }
 
