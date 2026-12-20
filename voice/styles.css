@@ -189,6 +189,7 @@ button { cursor: pointer; }
 .ghost:hover { background: var(--card-2); border-color: var(--accent); }
 
 .small { font-size: 13px; padding: 7px 11px; border-radius: 10px; }
+.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .danger-text { color: var(--danger); }
 .ghost.danger-text:hover { border-color: var(--danger); background: var(--danger-soft); }
 button:disabled { opacity: .45; cursor: default; }

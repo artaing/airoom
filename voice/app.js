@@ -423,6 +423,21 @@
     }
   }
 
+  // ---------- 공유 (Web Share API) ----------
+  async function shareText(text) {
+    if (!text) return;
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ text });
+      } catch (e) {
+        if (e && e.name === 'AbortError') return; // 사용자가 공유 시트를 취소: 조용히 무시
+        copyText(text, '공유를 열지 못해 복사했어요 ✓');
+      }
+      return;
+    }
+    copyText(text, '이 브라우저는 공유를 지원하지 않아 복사했어요 ✓');
+  }
+
   // ---------- 테마 ----------
   function getThemePref() {
     try {
@@ -927,7 +942,7 @@
     [
       'installBtn', 'themeBtn', 'settingsBtn', 'clearInputBtn', 'transcript', 'interim',
       'listenStatus', 'modeStatus', 'providerBadge', 'modeGrid', 'resultCard', 'resultTitle',
-      'useResultBtn', 'copyBtn', 'resultMeta', 'result', 'clearHistoryBtn', 'historyList',
+      'useResultBtn', 'shareBtn', 'copyBtn', 'resultMeta', 'result', 'clearHistoryBtn', 'historyList',
       'historyEmpty', 'micBtn', 'micLabel', 'toast', 'settingsDialog', 'closeSettingsBtn',
       'apiKey', 'toggleKeyBtn', 'keyFields', 'geminiGuide', 'keyHint', 'modelInput',
       'saveSettingsBtn', 'forgetKeyBtn',
@@ -965,6 +980,9 @@
     // 결과
     els.copyBtn.addEventListener('click', () => {
       if (currentResult && currentResult.text) copyText(currentResult.text, '복사했어요 ✓');
+    });
+    els.shareBtn.addEventListener('click', () => {
+      if (currentResult && currentResult.text) shareText(currentResult.text);
     });
     els.useResultBtn.addEventListener('click', () => {
       if (!currentResult || !currentResult.text) return;
